@@ -37,9 +37,25 @@ class AdminPanel {
   }
 
   // Effective view of a masjid: DB row where a value exists, config default otherwise.
+  //
+  // Mirror masājid are different: a stored value there pins that prayer and stops it
+  // following the source masjid, so blanks must stay blank. Falling back to config
+  // defaults here used to pre-fill the Edit form, and one save then froze every prayer.
   effective(mosque) {
-    const d = mosque.defaults || {};
     const r = this.dbRows[mosque.id];
+    if (mosque.mirrorOf) {
+      const v = (key) => (r && r[key] != null && r[key] !== "") ? r[key] : null;
+      return {
+        fajr: v("fajr"), zohr: v("zohr"), asar: v("asar"),
+        maghrib: v("maghrib"), esha: v("esha"),
+        juma_khutbah: v("juma_khutbah"),
+        juma_speaker: r?.juma_speaker || null,
+        adhan: r?.adhan || {},
+        special_times: r?.special_times || {},
+        _fromDb: !!r
+      };
+    }
+    const d = mosque.defaults || {};
     if (!r) return { ...d, adhan: d.adhan || {}, special_times: d.special_times || {}, _fromDb: false };
     const pick = (key) => (r[key] != null && r[key] !== "") ? r[key] : (d[key] ?? null);
     return {
@@ -112,16 +128,21 @@ class AdminPanel {
     const tbody = document.getElementById("mosque-tbody");
     tbody.innerHTML = MOSQUES.map(m => {
       const e = this.effective(m);
-      const badge = e._fromDb
+      const src = m.mirrorOf ? MOSQUES.find(s => s.id === m.mirrorOf) : null;
+      const badge = src
+        ? ` <span title="Blank prayers follow ${src.name}" style="font-size:0.7rem;opacity:0.6">(mirrors ${src.shortName})</span>`
+        : e._fromDb
         ? ""
         : ` <span title="No database row yet — showing config defaults" style="font-size:0.7rem;opacity:0.6">(default)</span>`;
+      // Mirror blanks aren't missing — they track the source masjid live
+      const blank = src ? `<span style="opacity:0.6">↻ ${src.shortName}</span>` : "—";
       return `
       <tr>
         <td><strong>${m.name}</strong>${badge}</td>
-        <td>${e.fajr || "—"}</td>
-        <td>${e.zohr || "—"}</td>
-        <td>${e.asar || "—"}</td>
-        <td>${e.esha || "—"}</td>
+        <td>${e.fajr || blank}</td>
+        <td>${e.zohr || blank}</td>
+        <td>${e.asar || blank}</td>
+        <td>${e.esha || blank}</td>
         <td>${e.juma_khutbah || "—"}</td>
         <td>
           <button class="btn-sm btn-edit" onclick="admin.openEditModal('${m.id}')">Edit</button>
@@ -157,6 +178,25 @@ class AdminPanel {
     document.getElementById("edit-adhan-maghrib").value = adhan.maghrib || "";
     document.getElementById("edit-adhan-esha").value = adhan.esha || "";
     document.getElementById("edit-special").value = JSON.stringify(d.special_times || {}, null, 2);
+
+    // Mirror masājid: blank boxes follow the source live, so say so in the boxes
+    const src = mosque.mirrorOf ? MOSQUES.find(s => s.id === mosque.mirrorOf) : null;
+    const hint = document.getElementById("edit-mirror-hint");
+    const timeIds = ["fajr", "zohr", "asar", "maghrib", "esha"]
+      .flatMap(p => [`edit-${p}`, `edit-adhan-${p}`]);
+    for (const id of timeIds) {
+      const el = document.getElementById(id);
+      if (el.dataset.placeholder == null) el.dataset.placeholder = el.placeholder;
+      el.placeholder = src ? `Follows ${src.shortName}` : el.dataset.placeholder;
+    }
+    if (hint) {
+      hint.style.display = src ? "block" : "none";
+      hint.textContent = src
+        ? `${mosque.name} mirrors ${src.name}. Leave a box blank to follow ${src.shortName}'s live time. ` +
+          `Anything you type in stays fixed and will NOT update when ${src.shortName} changes, so clear it again when no longer needed.`
+        : "";
+    }
+
     document.getElementById("edit-modal").style.display = "flex";
   }
 
